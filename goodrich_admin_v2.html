@@ -1,0 +1,1122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GoodRich 강북4지점 — 관리자</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getFirestore, collection, addDoc, getDocs, doc, setDoc,
+           orderBy, query, where, Timestamp, serverTimestamp }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getStorage, ref, uploadBytes, getDownloadURL }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
+
+  // ── 🔥 Firebase 설정 (localStorage에서 불러오기) ─────────
+  const saved = JSON.parse(localStorage.getItem('goodrich_firebase_config') || 'null');
+
+  if (!saved) {
+    // 설정 없으면 메인 UI 숨기고 설정 화면 표시
+    document.addEventListener('DOMContentLoaded', () => showSetupScreen());
+  } else {
+    try {
+      const app     = initializeApp(saved);
+      const db      = getFirestore(app);
+      const storage = getStorage(app);
+      window.__firebase = { db, storage, collection, addDoc, getDocs, doc, setDoc,
+                            orderBy, query, where, Timestamp, serverTimestamp,
+                            ref, uploadBytes, getDownloadURL };
+      window.__projectId = saved.projectId;
+    } catch(e) {
+      document.addEventListener('DOMContentLoaded', () => showSetupScreen(true));
+    }
+  }
+</script>
+
+<script>
+// ── Firebase 설정 화면 ───────────────────────────────────
+function showSetupScreen(isError = false) {
+  document.body.innerHTML = `
+    <div style="min-height:100vh;background:#0e1117;display:flex;align-items:center;justify-content:center;
+                font-family:'Noto Sans KR',sans-serif;">
+      <div style="background:#161b27;border:1px solid #2a3148;border-radius:16px;
+                  width:100%;max-width:480px;overflow:hidden;margin:20px;">
+
+        <!-- 헤더 -->
+        <div style="background:#1a56db;padding:20px 24px;">
+          <div style="font-size:18px;font-weight:900;color:white;">📋 GoodRich 강북4지점</div>
+          <div style="font-size:12px;color:#bfdbfe;margin-top:4px;">Firebase 초기 설정</div>
+        </div>
+
+        <!-- 안내 -->
+        <div style="padding:20px 24px 0;">
+          ${isError
+            ? `<div style="background:#450a0a;border-radius:8px;padding:10px 14px;
+                           font-size:12px;color:#ef4444;margin-bottom:16px;">
+                 ⚠️ 설정값이 올바르지 않아요. 다시 입력해주세요.
+               </div>`
+            : `<div style="background:#1e3a5f;border-radius:8px;padding:12px 14px;
+                           font-size:12px;color:#93c5fd;margin-bottom:16px;line-height:1.8;">
+                 <strong style="color:white;">처음 설정 방법</strong><br>
+                 ① <a href="https://console.firebase.google.com" target="_blank"
+                      style="color:#60a5fa;">console.firebase.google.com</a> 접속<br>
+                 ② 프로젝트 선택 → ⚙️ 프로젝트 설정<br>
+                 ③ 내 앱 → 웹앱(&lt;/&gt;) → 앱 등록<br>
+                 ④ 아래 firebaseConfig 값들을 복붙
+               </div>`
+          }
+        </div>
+
+        <!-- 입력 폼 -->
+        <div style="padding:0 24px 24px;display:flex;flex-direction:column;gap:10px;" id="setupForm">
+          ${[
+            ['apiKey',            'API Key',            'AIzaSy...'],
+            ['authDomain',        'Auth Domain',        'your-project.firebaseapp.com'],
+            ['projectId',         'Project ID',         'your-project-id'],
+            ['storageBucket',     'Storage Bucket',     'your-project.appspot.com'],
+            ['messagingSenderId', 'Messaging Sender ID','123456789'],
+            ['appId',             'App ID',             '1:123456789:web:abcdef...'],
+          ].map(([key, label, placeholder]) => `
+            <div>
+              <label style="font-size:11px;color:#64748b;font-weight:700;
+                            display:block;margin-bottom:4px;">${label}</label>
+              <input id="cfg_${key}" type="text" placeholder="${placeholder}"
+                style="width:100%;background:#0e1117;border:1px solid #2a3148;
+                       border-radius:8px;padding:9px 12px;color:#e2e8f0;
+                       font-family:'Noto Sans KR',sans-serif;font-size:12px;
+                       outline:none;box-sizing:border-box;"
+                onfocus="this.style.borderColor='#3b82f6'"
+                onblur="this.style.borderColor='#2a3148'">
+            </div>
+          `).join('')}
+
+          <div id="setupError" style="font-size:12px;color:#ef4444;display:none;"></div>
+
+          <button onclick="saveFirebaseConfig()"
+            style="margin-top:6px;background:#3b82f6;border:none;border-radius:10px;
+                   color:white;font-family:'Noto Sans KR',sans-serif;font-size:14px;
+                   font-weight:700;padding:13px;cursor:pointer;width:100%;">
+            💾 저장하고 시작하기
+          </button>
+
+          <div style="text-align:center;font-size:11px;color:#374151;margin-top:4px;">
+            입력값은 이 브라우저에만 저장되며 외부로 전송되지 않아요
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function saveFirebaseConfig() {
+  const fields = ['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'];
+  const cfg = {};
+  let empty = '';
+
+  for (const f of fields) {
+    const val = document.getElementById('cfg_' + f)?.value.trim();
+    if (!val) { empty = f; break; }
+    cfg[f] = val;
+  }
+
+  if (empty) {
+    const errEl = document.getElementById('setupError');
+    errEl.textContent = `${empty} 값을 입력해주세요`;
+    errEl.style.display = 'block';
+    return;
+  }
+
+  localStorage.setItem('goodrich_firebase_config', JSON.stringify(cfg));
+  location.reload();   // 저장 후 새로고침 → 정상 실행
+}
+
+// 설정 초기화 (헤더에서 호출)
+function resetFirebaseConfig() {
+  if (confirm('Firebase 설정을 초기화하고 다시 입력하시겠어요?')) {
+    localStorage.removeItem('goodrich_firebase_config');
+    location.reload();
+  }
+}
+</script>
+
+<style>
+:root {
+  --bg:       #0e1117;
+  --surface:  #161b27;
+  --card:     #1c2336;
+  --border:   #2a3148;
+  --accent:   #3b82f6;
+  --accent2:  #f59e0b;
+  --green:    #22c55e;
+  --red:      #ef4444;
+  --text:     #e2e8f0;
+  --muted:    #64748b;
+  --wbg:      #1a1f2e;
+  --whd:      #0d3b6e;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Noto Sans KR',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+
+/* ── 헤더 ── */
+header {
+  background:var(--surface); border-bottom:1px solid var(--border);
+  padding:0 28px; height:58px; display:flex; align-items:center;
+  justify-content:space-between; position:sticky; top:0; z-index:100;
+}
+.logo { display:flex; align-items:center; gap:10px; font-size:15px; font-weight:700; }
+.logo-dot { width:8px; height:8px; border-radius:50%; background:var(--accent); }
+.badge { background:#1e3a5f; color:#60a5fa; font-size:11px; font-weight:600;
+         padding:3px 8px; border-radius:20px; border:1px solid #2d5fa8; }
+
+/* ── 탭 네비 ── */
+.top-tabs {
+  display:flex; gap:2px; background:var(--surface);
+  border-bottom:1px solid var(--border); padding:0 28px;
+}
+.top-tab {
+  padding:12px 20px; font-size:13px; font-weight:600; color:var(--muted);
+  cursor:pointer; border:none; background:none; font-family:inherit;
+  border-bottom:2px solid transparent; transition:all 0.2s;
+}
+.top-tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+
+/* ── 메인 레이아웃 ── */
+.page { display:none; }
+.page.active { display:block; }
+
+/* ── 발행 페이지 ── */
+.publish-layout {
+  display:grid; grid-template-columns:1fr 300px;
+  gap:0; max-width:1100px; margin:0 auto;
+  padding:28px 20px;
+}
+.editor-panel { padding-right:28px; }
+
+.section-title {
+  font-size:11px; font-weight:700; letter-spacing:1.5px;
+  color:var(--muted); text-transform:uppercase; margin-bottom:10px;
+}
+
+.drop-zone {
+  border:2px dashed var(--border); border-radius:12px;
+  background:var(--card); cursor:pointer; transition:all 0.2s;
+  overflow:hidden; margin-bottom:20px; min-height:160px;
+  display:flex; align-items:center; justify-content:center; position:relative;
+}
+.drop-zone:hover, .drop-zone.drag-over { border-color:var(--accent); background:#1a2540; }
+.drop-placeholder { text-align:center; padding:32px; pointer-events:none; }
+.drop-icon { font-size:36px; margin-bottom:10px; }
+.drop-placeholder p { color:var(--muted); font-size:13px; line-height:1.7; }
+.drop-placeholder strong { color:var(--text); }
+.drop-preview { width:100%; display:none; position:relative; }
+.drop-preview img { width:100%; max-height:220px; object-fit:cover; display:block; }
+.remove-img {
+  position:absolute; top:8px; right:8px; background:rgba(0,0,0,0.7);
+  border:none; color:white; border-radius:50%; width:28px; height:28px;
+  cursor:pointer; font-size:14px; display:flex; align-items:center; justify-content:center;
+}
+.remove-img:hover { background:var(--red); }
+input[type=file] { display:none; }
+
+.input-group { margin-bottom:18px; }
+label { display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:7px; }
+textarea, input[type=text] {
+  width:100%; background:var(--card); border:1px solid var(--border);
+  border-radius:10px; padding:12px 14px; color:var(--text);
+  font-family:'Noto Sans KR',sans-serif; font-size:13px; line-height:1.7;
+  resize:vertical; outline:none; transition:border-color 0.2s;
+}
+textarea:focus, input[type=text]:focus { border-color:var(--accent); }
+textarea { min-height:110px; }
+.char-count { text-align:right; font-size:11px; color:var(--muted); margin-top:4px; }
+
+.publish-btn {
+  width:100%; background:var(--accent); border:none; border-radius:10px;
+  color:white; font-family:'Noto Sans KR',sans-serif; font-size:14px; font-weight:700;
+  padding:14px; cursor:pointer; transition:all 0.2s;
+  display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:16px;
+}
+.publish-btn:hover { background:#2563eb; transform:translateY(-1px); }
+.publish-btn:disabled { background:var(--muted); cursor:not-allowed; transform:none; }
+
+.status-msg { text-align:center; font-size:12px; padding:8px; border-radius:8px; display:none; }
+.status-msg.success { background:#14532d; color:var(--green); display:block; }
+.status-msg.error   { background:#450a0a; color:var(--red);   display:block; }
+
+.progress-bar { height:3px; background:var(--border); border-radius:2px; margin-top:8px; overflow:hidden; display:none; }
+.progress-fill { height:100%; background:var(--accent); border-radius:2px; width:0%; transition:width 0.3s; }
+
+.spinner { width:16px; height:16px; border:2px solid rgba(255,255,255,0.2); border-top-color:white;
+           border-radius:50%; animation:spin 0.6s linear infinite; display:none; }
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 위젯 미리보기 ── */
+.preview-panel { position:sticky; top:100px; align-self:start; }
+.preview-label { font-size:11px; font-weight:700; letter-spacing:1.5px; color:var(--muted);
+                 text-transform:uppercase; margin-bottom:12px; text-align:center; }
+.widget { background:var(--wbg); border-radius:10px; overflow:hidden;
+          border:1px solid #2d3550; box-shadow:0 20px 60px rgba(0,0,0,0.5);
+          width:280px; margin:0 auto; }
+.widget-header { background:var(--whd); padding:9px 12px;
+                 display:flex; align-items:center; justify-content:space-between; }
+.widget-title { font-size:11px; font-weight:700; color:white; }
+.widget-btns { display:flex; gap:6px; }
+.widget-btn { width:12px; height:12px; border-radius:50%; background:rgba(255,255,255,0.2); }
+.widget-img-wrap { background:#242a3d; min-height:50px; display:flex;
+                   align-items:center; justify-content:center; overflow:hidden; }
+.widget-img-wrap img { width:100%; display:block; }
+.widget-img-placeholder { color:#445; font-size:11px; padding:16px; }
+.widget-divider { height:1px; background:#2d3550; }
+.widget-section { padding:10px 12px; }
+.widget-sec-title { font-size:10px; font-weight:700; color:#4a9eff;
+                    margin-bottom:5px; display:flex; justify-content:space-between; }
+.widget-sec-time { color:#445; font-weight:400; }
+.widget-notice-text { font-size:11px; color:#dde; line-height:1.7; white-space:pre-wrap; }
+.widget-memo-box { background:#1e3a5f; border-radius:6px; padding:8px 10px; }
+.widget-memo-title { font-size:10px; color:#ffd166; font-weight:700; margin-bottom:4px; }
+.widget-memo-text { font-size:11px; color:#cce; font-style:italic; }
+.widget-footer { background:#111520; padding:5px 10px;
+                 display:flex; justify-content:space-between; align-items:center; }
+.widget-status { font-size:10px; color:#22c55e; }
+.widget-refresh { font-size:10px; color:#445; }
+
+/* ── 캘린더 페이지 ── */
+.calendar-layout {
+  display:grid; grid-template-columns:400px 1fr;
+  gap:24px; max-width:1100px; margin:0 auto;
+  padding:28px 20px; align-items:start;
+}
+
+/* 캘린더 */
+.calendar-wrap { background:var(--card); border-radius:16px;
+                 border:1px solid var(--border); overflow:hidden; position:sticky; top:100px; }
+.cal-header { background:var(--whd); padding:16px 20px;
+              display:flex; align-items:center; justify-content:space-between; }
+.cal-header-title { font-size:15px; font-weight:700; color:white; }
+.cal-nav { background:rgba(255,255,255,0.15); border:none; color:white;
+           width:30px; height:30px; border-radius:8px; cursor:pointer;
+           font-size:14px; display:flex; align-items:center; justify-content:center; transition:background 0.2s; }
+.cal-nav:hover { background:rgba(255,255,255,0.25); }
+
+.cal-grid { padding:16px; }
+.cal-weekdays { display:grid; grid-template-columns:repeat(7,1fr);
+                margin-bottom:8px; }
+.cal-weekday { text-align:center; font-size:11px; font-weight:700;
+               color:var(--muted); padding:4px 0; }
+.cal-weekday:first-child { color:#ef4444; }
+.cal-weekday:last-child  { color:#60a5fa; }
+
+.cal-days { display:grid; grid-template-columns:repeat(7,1fr); gap:3px; }
+.cal-day {
+  aspect-ratio:1; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; border-radius:8px;
+  cursor:pointer; transition:all 0.15s; position:relative;
+  font-size:12px; color:var(--muted); border:1px solid transparent;
+}
+.cal-day:hover { background:var(--surface); color:var(--text); }
+.cal-day.other-month { opacity:0.25; cursor:default; }
+.cal-day.other-month:hover { background:none; }
+.cal-day.today { color:var(--accent); font-weight:700; border-color:var(--accent); }
+.cal-day.has-post { color:var(--text); }
+.cal-day.has-post::after {
+  content:''; position:absolute; bottom:4px;
+  width:4px; height:4px; border-radius:50%; background:var(--accent2);
+}
+.cal-day.selected { background:var(--accent); color:white; border-color:var(--accent); }
+.cal-day.selected::after { background:white; }
+.cal-day.sunday { color:#ef6666; }
+.cal-day.saturday { color:#6090ef; }
+.cal-day.has-post.sunday  { color:#ef4444; }
+.cal-day.has-post.saturday{ color:#3b82f6; }
+
+/* 캘린더 범례 */
+.cal-legend { padding:0 16px 14px; display:flex; gap:16px; }
+.legend-item { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+.legend-dot { width:6px; height:6px; border-radius:50%; }
+
+/* 히스토리 패널 */
+.history-panel { min-height:400px; }
+.history-date-header {
+  font-size:18px; font-weight:900; color:var(--text);
+  margin-bottom:16px; display:flex; align-items:center; gap:10px;
+}
+.history-date-badge {
+  font-size:11px; font-weight:600; background:var(--accent);
+  color:white; padding:3px 10px; border-radius:20px;
+}
+
+.history-empty {
+  text-align:center; padding:60px 20px; color:var(--muted);
+}
+.history-empty-icon { font-size:48px; margin-bottom:12px; }
+.history-empty p { font-size:13px; line-height:1.8; }
+
+.history-cards { display:flex; flex-direction:column; gap:16px; }
+.history-card {
+  background:var(--card); border:1px solid var(--border);
+  border-radius:14px; overflow:hidden; transition:all 0.2s;
+}
+.history-card:hover { border-color:var(--accent); transform:translateY(-2px);
+                      box-shadow:0 8px 30px rgba(59,130,246,0.15); }
+.history-card-img { width:100%; max-height:180px; object-fit:cover; display:block; }
+.history-card-body { padding:14px 16px; }
+.history-card-time { font-size:11px; color:var(--muted); margin-bottom:8px; }
+.history-card-notice {
+  font-size:13px; color:var(--text); line-height:1.7;
+  white-space:pre-wrap; margin-bottom:10px;
+}
+.history-card-memo {
+  background:#1e3a5f; border-radius:8px; padding:8px 12px;
+  font-size:12px; color:#aac; font-style:italic;
+}
+.history-card-memo span { color:#ffd166; font-weight:700; font-style:normal; }
+.history-card-actions { padding:10px 16px; border-top:1px solid var(--border);
+                        display:flex; gap:8px; }
+.card-action-btn {
+  flex:1; padding:8px; border-radius:8px; font-size:12px; font-weight:600;
+  cursor:pointer; border:none; font-family:inherit; transition:all 0.2s;
+}
+.card-action-republish { background:var(--accent); color:white; }
+.card-action-republish:hover { background:#2563eb; }
+.card-action-copy { background:var(--surface); color:var(--muted); border:1px solid var(--border); }
+.card-action-copy:hover { color:var(--text); border-color:var(--muted); }
+
+/* 날짜 선택 안내 */
+.select-date-guide {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  min-height:300px; color:var(--muted); text-align:center;
+}
+.select-date-guide .guide-icon { font-size:52px; margin-bottom:16px; opacity:0.5; }
+.select-date-guide p { font-size:13px; line-height:1.8; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-dot"></div>
+    GoodRich 강북4지점
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span class="badge">🔐 관리자</span>
+    <span id="syncStatus" style="font-size:11px;color:var(--muted);">연결 중...</span>
+    <button onclick="resetFirebaseConfig()"
+      style="background:none;border:1px solid var(--border);color:var(--muted);
+             border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;
+             font-family:inherit;" title="Firebase 설정 변경">
+      ⚙️ 설정
+    </button>
+  </div>
+</header>
+
+<!-- 상단 탭 -->
+<div class="top-tabs">
+  <button class="top-tab active" onclick="switchPage('publish', this)">🚀 공지 발행</button>
+  <button class="top-tab" onclick="switchPage('history', this)">📅 날짜별 기록</button>
+  <button class="top-tab" onclick="switchPage('members', this)">👥 팀원 관리</button>
+</div>
+
+<!-- ═══ 발행 페이지 ═══ -->
+<div class="page active" id="page-publish">
+  <div class="publish-layout">
+    <div class="editor-panel">
+      <div class="section-title">📤 새 공지 발행</div>
+
+      <!-- 멀티 이미지 드롭존 -->
+      <div class="drop-zone" id="dropZone">
+        <div class="drop-placeholder" id="dropPlaceholder">
+          <div class="drop-icon">🖼️</div>
+          <p><strong>이미지를 여기에 드래그앤드롭</strong><br>여러 장 한 번에 가능 · 클릭해서 선택<br><span style="font-size:11px;">JPG, PNG · 장당 최대 5MB</span></p>
+        </div>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" multiple>
+
+      <!-- 이미지 미리보기 그리드 -->
+      <div id="previewGrid" style="display:none;margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <span style="font-size:11px;font-weight:700;color:var(--muted);">
+            선택된 이미지 <span id="imgCount" style="color:var(--accent);">0</span>장
+          </span>
+          <button onclick="clearAllImages()"
+            style="background:none;border:none;color:var(--muted);font-size:11px;
+                   cursor:pointer;font-family:inherit;">전체 삭제</button>
+        </div>
+        <div id="imgThumbs" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+      </div>
+
+      <div class="progress-bar" id="progressBar"><div class="progress-fill" id="progressFill"></div></div>
+      <div id="progressText" style="font-size:11px;color:var(--muted);text-align:center;
+           margin-bottom:8px;display:none;"></div>
+
+      <div class="input-group">
+        <label>📢 공지사항</label>
+        <textarea id="noticeText" placeholder="공지 내용을 입력하세요&#10;• 줄바꿈은 Enter로 가능해요"></textarea>
+        <div class="char-count"><span id="noticeCount">0</span> / 300자</div>
+      </div>
+
+      <button class="publish-btn" id="publishBtn" onclick="publish()">
+        <span id="btnText">🚀 지금 발행하기</span>
+        <div class="spinner" id="btnSpinner"></div>
+      </button>
+      <div class="status-msg" id="statusMsg"></div>
+    </div>
+
+    <!-- 위젯 미리보기 -->
+    <div class="preview-panel">
+      <div class="preview-label">👁 팀원 화면 미리보기</div>
+      <div class="widget">
+        <div class="widget-header">
+          <span class="widget-title">📋  GoodRich 강북4지점</span>
+          <div class="widget-btns"><div class="widget-btn"></div><div class="widget-btn"></div></div>
+        </div>
+        <div class="widget-img-wrap" id="wImgWrap">
+          <span class="widget-img-placeholder">이미지 없음</span>
+        </div>
+        <div id="wSlideNav" style="display:none;padding:4px 10px;background:#1a1f2e;
+             text-align:center;font-size:10px;color:#60a5fa;">
+          ◀  ● ○ ○  1 / 3  ▶
+        </div>
+        <div class="widget-divider"></div>
+        <div class="widget-section">
+          <div class="widget-sec-title">
+            <span>📢 공지사항</span>
+            <span class="widget-sec-time" id="wTime">--</span>
+          </div>
+          <div class="widget-notice-text" id="wNotice" style="color:#445;">내용을 입력하면 여기에 표시돼요</div>
+        </div>
+        <div class="widget-divider"></div>
+        <div class="widget-footer">
+          <span class="widget-status">● 미리보기</span>
+          <span class="widget-refresh">↻ 새로고침</span>
+        </div>
+      </div>
+      <div style="margin-top:14px;background:var(--card);border-radius:8px;padding:12px;">
+        <div style="font-size:11px;color:var(--muted);line-height:1.9;">
+          <div>⏱ 팀원 반영: <strong style="color:var(--green);">발행 후 5분 이내</strong></div>
+          <div>💾 기록 보관: <strong style="color:var(--text);">무제한</strong></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 히스토리 페이지 ═══ -->
+<div class="page" id="page-history">
+  <div class="calendar-layout">
+
+    <!-- 왼쪽: 캘린더 -->
+    <div>
+      <div class="calendar-wrap">
+        <div class="cal-header">
+          <button class="cal-nav" onclick="changeMonth(-1)">◀</button>
+          <div class="cal-header-title" id="calTitle">2025년 3월</div>
+          <button class="cal-nav" onclick="changeMonth(1)">▶</button>
+        </div>
+        <div class="cal-grid">
+          <div class="cal-weekdays">
+            <div class="cal-weekday">일</div><div class="cal-weekday">월</div>
+            <div class="cal-weekday">화</div><div class="cal-weekday">수</div>
+            <div class="cal-weekday">목</div><div class="cal-weekday">금</div>
+            <div class="cal-weekday">토</div>
+          </div>
+          <div class="cal-days" id="calDays"></div>
+        </div>
+        <div class="cal-legend">
+          <div class="legend-item">
+            <div class="legend-dot" style="background:var(--accent2)"></div>
+            발행 기록 있음
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background:var(--accent)"></div>
+            선택된 날짜
+          </div>
+        </div>
+      </div>
+
+      <!-- 월간 요약 -->
+      <div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:16px;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:var(--muted);margin-bottom:12px;">이번 달 현황</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="text-align:center;background:var(--surface);border-radius:8px;padding:12px;">
+            <div style="font-size:24px;font-weight:900;color:var(--accent)" id="monthCount">-</div>
+            <div style="font-size:10px;color:var(--muted);margin-top:2px;">이번 달 발행</div>
+          </div>
+          <div style="text-align:center;background:var(--surface);border-radius:8px;padding:12px;">
+            <div style="font-size:24px;font-weight:900;color:var(--accent2)" id="totalCount">-</div>
+            <div style="font-size:10px;color:var(--muted);margin-top:2px;">누적 발행</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 오른쪽: 날짜별 기록 -->
+    <div class="history-panel" id="historyPanel">
+      <div class="select-date-guide">
+        <div class="guide-icon">📅</div>
+        <p>왼쪽 캘린더에서<br>날짜를 클릭하면<br>해당 날의 발행 기록이 표시돼요</p>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══ 팀원 관리 페이지 ═══ -->
+<div class="page" id="page-members">
+  <div style="max-width:700px;margin:0 auto;padding:28px 20px;">
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+      <div>
+        <div style="font-size:18px;font-weight:900;color:var(--text);">👥 팀원 관리</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">등록된 팀원만 위젯을 사용할 수 있어요</div>
+      </div>
+      <button onclick="showAddMember()"
+        style="background:var(--accent);border:none;color:white;border-radius:8px;
+               padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;
+               font-family:inherit;display:flex;align-items:center;gap:6px;">
+        + 팀원 추가
+      </button>
+    </div>
+
+    <!-- 추가 폼 (숨김) -->
+    <div id="addMemberForm" style="display:none;background:var(--card);border:1px solid var(--border);
+         border-radius:12px;padding:18px;margin-bottom:20px;">
+      <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:12px;">새 팀원 등록</div>
+      <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
+        <div>
+          <label style="font-size:11px;color:var(--muted);font-weight:600;display:block;margin-bottom:5px;">이름 (위젯 초기설정 시 입력한 이름과 동일하게)</label>
+          <input type="text" id="newMemberName" placeholder="예) 홍길동"
+            style="width:100%;background:var(--surface);border:1px solid var(--border);
+                   border-radius:8px;padding:9px 12px;color:var(--text);
+                   font-family:inherit;font-size:13px;outline:none;">
+        </div>
+        <button onclick="addMember()"
+          style="background:var(--green);border:none;color:white;border-radius:8px;
+                 padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;">
+          등록
+        </button>
+      </div>
+      <div id="addMemberStatus" style="font-size:12px;margin-top:8px;"></div>
+    </div>
+
+    <!-- 팀원 목록 -->
+    <div id="memberList" style="display:flex;flex-direction:column;gap:8px;">
+      <div style="text-align:center;color:var(--muted);font-size:12px;padding:40px;">로딩 중...</div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── 상태 ─────────────────────────────────────────────────
+let selectedFiles = [];
+let calYear, calMonth;
+let postDates = {};
+let allPostDates = {};
+let selectedDate = null;
+
+const today = new Date();
+
+// ── 초기화 ───────────────────────────────────────────────
+window.addEventListener('load', () => {
+  calYear  = today.getFullYear();
+  calMonth = today.getMonth();
+
+  setTimeout(() => {
+    if (window.__firebase) {
+      loadAllPostDates();
+      document.getElementById('syncStatus').textContent = '🟢 연결됨';
+      document.getElementById('syncStatus').style.color = 'var(--green)';
+    }
+  }, 800);
+});
+
+// ── 팀원 관리 ────────────────────────────────────────────
+function showAddMember() {
+  const form = document.getElementById('addMemberForm');
+  form.style.display = form.style.display === 'none' ? 'block' : 'none';
+  if (form.style.display === 'block') document.getElementById('newMemberName').focus();
+}
+
+async function addMember() {
+  const name = document.getElementById('newMemberName').value.trim();
+  const statusEl = document.getElementById('addMemberStatus');
+  if (!name) { statusEl.textContent = '이름을 입력해주세요'; statusEl.style.color = 'var(--red)'; return; }
+
+  const { db, doc, setDoc } = window.__firebase;
+  try {
+    await setDoc(doc(db, 'allowed_users', name), {
+      name, active: true,
+      addedAt: new Date().toISOString()
+    });
+    statusEl.textContent = `✅ "${name}" 등록 완료!`;
+    statusEl.style.color = 'var(--green)';
+    document.getElementById('newMemberName').value = '';
+    setTimeout(() => {
+      statusEl.textContent = '';
+      document.getElementById('addMemberForm').style.display = 'none';
+      loadMembers();
+    }, 1200);
+  } catch(e) {
+    statusEl.textContent = `오류: ${e.message}`;
+    statusEl.style.color = 'var(--red)';
+  }
+}
+
+async function loadMembers() {
+  const { db, collection, getDocs } = window.__firebase;
+  const list = document.getElementById('memberList');
+  list.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:40px;">로딩 중...</div>';
+  try {
+    const snap = await getDocs(collection(db, 'allowed_users'));
+    if (snap.empty) {
+      list.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:40px;">등록된 팀원이 없어요<br>+ 팀원 추가 버튼을 눌러주세요</div>';
+      return;
+    }
+    const members = [];
+    snap.forEach(d => members.push({ id: d.id, ...d.data() }));
+    members.sort((a, b) => a.name?.localeCompare(b.name));
+
+    const active   = members.filter(m => m.active !== false);
+    const inactive = members.filter(m => m.active === false);
+
+    list.innerHTML = `
+      <div style="font-size:11px;color:var(--muted);font-weight:700;letter-spacing:1px;
+                  text-transform:uppercase;margin-bottom:8px;">
+        활성 ${active.length}명 / 비활성 ${inactive.length}명
+      </div>
+      ${members.map(m => `
+        <div style="background:var(--card);border:1px solid ${m.active !== false ? 'var(--border)' : '#450a0a'};
+             border-radius:10px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;
+             opacity:${m.active !== false ? '1' : '0.6'}">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:8px;height:8px;border-radius:50%;
+                 background:${m.active !== false ? 'var(--green)' : 'var(--red)'}"></div>
+            <div>
+              <div style="font-size:13px;font-weight:700;color:var(--text);">${m.name}</div>
+              <div style="font-size:10px;color:var(--muted);">
+                ${m.active !== false ? '✅ 위젯 사용 중' : '🚫 접근 차단됨'} · 
+                등록일: ${m.addedAt ? m.addedAt.slice(0,10) : '-'}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${m.active !== false
+              ? `<button onclick="toggleMember('${m.id}', false)"
+                   style="background:#450a0a;border:none;color:var(--red);border-radius:6px;
+                          padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;">
+                   🚫 차단
+                 </button>`
+              : `<button onclick="toggleMember('${m.id}', true)"
+                   style="background:#14532d;border:none;color:var(--green);border-radius:6px;
+                          padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;">
+                   ✅ 복구
+                 </button>`
+            }
+            <button onclick="deleteMember('${m.id}')"
+              style="background:var(--surface);border:1px solid var(--border);color:var(--muted);
+                     border-radius:6px;padding:5px 12px;font-size:11px;cursor:pointer;font-family:inherit;">
+              삭제
+            </button>
+          </div>
+        </div>
+      `).join('')}
+    `;
+  } catch(e) {
+    list.innerHTML = `<div style="color:var(--red);padding:20px;font-size:12px;">오류: ${e.message}</div>`;
+  }
+}
+
+async function toggleMember(name, active) {
+  const { db, doc, setDoc } = window.__firebase;
+  try {
+    await setDoc(doc(db, 'allowed_users', name), { active }, { merge: true });
+    loadMembers();
+  } catch(e) { alert('오류: ' + e.message); }
+}
+
+async function deleteMember(name) {
+  if (!confirm(`"${name}"을(를) 목록에서 삭제할까요?`)) return;
+  const { db, doc } = window.__firebase;
+  const { deleteDoc } = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+  try {
+    await deleteDoc(doc(db, 'allowed_users', name));
+    loadMembers();
+  } catch(e) { alert('오류: ' + e.message); }
+}
+
+// ── 드래그앤드롭 (멀티) ──────────────────────────────────
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  addFiles([...e.dataTransfer.files]);
+});
+fileInput.addEventListener('change', e => {
+  addFiles([...e.target.files]);
+  fileInput.value = '';
+});
+
+function addFiles(files) {
+  const valid    = files.filter(f => f.type.startsWith('image/') && f.size <= 5*1024*1024);
+  const oversized = files.filter(f => f.size > 5*1024*1024);
+  if (oversized.length) showStatus(`${oversized.length}장은 5MB 초과로 제외됐어요.`, 'error');
+  selectedFiles = [...selectedFiles, ...valid];
+  renderThumbs();
+}
+
+function renderThumbs() {
+  const grid   = document.getElementById('previewGrid');
+  const thumbs = document.getElementById('imgThumbs');
+  const count  = document.getElementById('imgCount');
+  if (selectedFiles.length === 0) {
+    grid.style.display = 'none';
+    document.getElementById('dropPlaceholder').style.display = 'flex';
+    updateWidgetPreview(); return;
+  }
+  grid.style.display = 'block';
+  document.getElementById('dropPlaceholder').style.display = 'none';
+  count.textContent = selectedFiles.length;
+  thumbs.innerHTML = '';
+  selectedFiles.forEach((f, i) => {
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:relative;width:72px;height:72px;border-radius:8px;overflow:hidden;border:1px solid var(--border);flex-shrink:0;';
+      const img = document.createElement('img');
+      img.src = ev.target.result;
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+      const del = document.createElement('button');
+      del.textContent = '✕';
+      del.style.cssText = 'position:absolute;top:2px;right:2px;background:rgba(0,0,0,0.7);border:none;color:white;border-radius:50%;width:18px;height:18px;font-size:10px;cursor:pointer;';
+      del.onclick = () => { selectedFiles.splice(i, 1); renderThumbs(); };
+      const num = document.createElement('div');
+      num.textContent = i + 1;
+      num.style.cssText = 'position:absolute;bottom:2px;left:4px;font-size:9px;font-weight:700;color:white;text-shadow:0 1px 2px rgba(0,0,0,0.8);';
+      wrap.appendChild(img); wrap.appendChild(del); wrap.appendChild(num);
+      thumbs.appendChild(wrap);
+      if (i === 0) updateWidgetPreview(ev.target.result, selectedFiles.length);
+    };
+    reader.readAsDataURL(f);
+  });
+}
+
+function clearAllImages() {
+  selectedFiles = [];
+  renderThumbs();
+}
+
+function updateWidgetPreview(imgSrc = null, count = 0) {
+  const wrap = document.getElementById('wImgWrap');
+  const nav  = document.getElementById('wSlideNav');
+  if (imgSrc) {
+    wrap.innerHTML = `<img src="${imgSrc}" alt="" style="width:100%;display:block;">`;
+    nav.style.display = count > 1 ? 'block' : 'none';
+    if (count > 1) nav.textContent = `◀  ${'●'}${'○'.repeat(count-1)}  1 / ${count}  ▶`;
+  } else {
+    wrap.innerHTML = '<span class="widget-img-placeholder">이미지 없음</span>';
+    nav.style.display = 'none';
+  }
+}
+
+// ── 실시간 미리보기 ──────────────────────────────────────
+document.getElementById('noticeText').addEventListener('input', function() {
+  document.getElementById('noticeCount').textContent = this.value.length;
+  const el = document.getElementById('wNotice');
+  el.textContent = this.value || '내용을 입력하면 여기에 표시돼요';
+  el.style.color = this.value ? '#dde' : '#445';
+});
+
+// ── 발행 (멀티 이미지) ───────────────────────────────────
+async function publish() {
+  const notice = document.getElementById('noticeText').value.trim();
+  if (!notice) { showStatus('공지사항을 입력해주세요.', 'error'); return; }
+
+  if (!window.__firebase) {
+    showStatus('❌ Firebase 연결이 안 됐어요. 페이지를 새로고침 해주세요.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const { db, storage, collection, addDoc, doc, setDoc,
+            serverTimestamp, ref, uploadBytes, getDownloadURL } = window.__firebase;
+
+    const now = new Date();
+    const timeStr = `${now.getMonth()+1}/${now.getDate()} ${now.getHours()<12?'오전':'오후'} ${now.getHours()<13?now.getHours():now.getHours()-12}:${String(now.getMinutes()).padStart(2,'0')}`;
+    const imgUrls = [];
+
+    if (selectedFiles.length > 0) {
+      document.getElementById('progressBar').style.display = 'block';
+      document.getElementById('progressText').style.display = 'block';
+      for (let i = 0; i < selectedFiles.length; i++) {
+        document.getElementById('progressText').textContent = `업로드 중... ${i+1} / ${selectedFiles.length}장`;
+        document.getElementById('progressFill').style.width = `${Math.round((i / selectedFiles.length) * 90)}%`;
+        try {
+          const sRef = ref(storage, `notices/${Date.now()}_${i}_${selectedFiles[i].name}`);
+          const snap = await uploadBytes(sRef, selectedFiles[i]);
+          const url  = await getDownloadURL(snap.ref);
+          imgUrls.push(url);
+        } catch(uploadErr) {
+          throw new Error(`이미지 업로드 실패: ${uploadErr.message}\n\n→ Firebase Storage 규칙을 확인해주세요 (STEP 7 참고)`);
+        }
+      }
+      document.getElementById('progressFill').style.width = '100%';
+      setTimeout(() => {
+        document.getElementById('progressBar').style.display = 'none';
+        document.getElementById('progressText').style.display = 'none';
+        document.getElementById('progressFill').style.width = '0%';
+      }, 500);
+    }
+
+    if (imgUrls.length === 0) {
+      const data = { notice, image_url: '', updated: timeStr, createdAt: serverTimestamp() };
+      await addDoc(collection(db, 'notices'), data);
+      await setDoc(doc(db, 'current', 'notice'), data);
+    } else {
+      for (let i = 0; i < imgUrls.length; i++) {
+        const data = { notice, image_url: imgUrls[i], updated: timeStr, createdAt: serverTimestamp() };
+        await addDoc(collection(db, 'notices'), data);
+        if (i === 0) await setDoc(doc(db, 'current', 'notice'), data);
+      }
+    }
+
+    showStatus(`✅ ${imgUrls.length || 1}건 발행! 팀원 위젯에 5분 내 반영됩니다.`, 'success');
+    document.getElementById('wTime').textContent = timeStr;
+    const dateKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+    allPostDates[dateKey] = true;
+    selectedFiles = [];
+    renderThumbs();
+    loadAllPostDates();
+
+  } catch(e) {
+    console.error('발행 오류:', e);
+    showStatus(`❌ ${e.message}`, 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── 전체 발행 날짜 로드 (캘린더 점 표시용) ──────────────
+async function loadAllPostDates() {
+  const { db, collection, getDocs, orderBy, query } = window.__firebase;
+  try {
+    const snap = await getDocs(query(collection(db, 'notices'), orderBy('createdAt', 'desc')));
+    allPostDates = {};
+    let total = 0;
+    const thisYM = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`;
+    let monthCount = 0;
+
+    snap.forEach(d => {
+      const data = d.data();
+      if (!data.createdAt) return;
+      const dt = data.createdAt.toDate ? data.createdAt.toDate() : new Date(data.createdAt);
+      const key = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+      allPostDates[key] = true;
+      total++;
+      if (key.startsWith(thisYM)) monthCount++;
+    });
+
+    document.getElementById('totalCount').textContent = total;
+    document.getElementById('monthCount').textContent = monthCount;
+    renderCalendar();
+  } catch(e) {
+    console.error(e);
+  }
+}
+
+// ── 특정 날짜 기록 로드 ──────────────────────────────────
+async function loadDatePosts(year, month, day) {
+  const { db, collection, getDocs, query, orderBy, where, Timestamp } = window.__firebase;
+  const panel = document.getElementById('historyPanel');
+
+  const dateStr = `${year}년 ${month+1}월 ${day}일`;
+  panel.innerHTML = `
+    <div class="history-date-header">
+      ${dateStr}
+      <span class="history-date-badge" id="dayBadge">로딩 중...</span>
+    </div>
+    <div style="text-align:center;color:var(--muted);font-size:12px;padding:40px;">불러오는 중...</div>
+  `;
+
+  try {
+    const start = new Date(year, month, day, 0, 0, 0);
+    const end   = new Date(year, month, day, 23, 59, 59);
+
+    const q = query(
+      collection(db, 'notices'),
+      where('createdAt', '>=', Timestamp.fromDate(start)),
+      where('createdAt', '<=', Timestamp.fromDate(end)),
+      orderBy('createdAt', 'desc')
+    );
+    const snap = await getDocs(q);
+    const docs = [];
+    snap.forEach(d => docs.push({ id: d.id, ...d.data() }));
+
+    document.getElementById('dayBadge').textContent = `${docs.length}건`;
+
+    if (docs.length === 0) {
+      panel.innerHTML = `
+        <div class="history-date-header">${dateStr} <span class="history-date-badge">0건</span></div>
+        <div class="history-empty">
+          <div class="history-empty-icon">📭</div>
+          <p>이 날은 발행 기록이 없어요<br><br>
+          <button onclick="switchPage('publish', document.querySelectorAll('.top-tab')[0])"
+            style="background:var(--accent);color:white;border:none;border-radius:8px;
+                   padding:8px 18px;cursor:pointer;font-family:inherit;font-size:12px;">
+            + 지금 발행하기
+          </button></p>
+        </div>
+      `;
+      return;
+    }
+
+    const cards = docs.map(data => {
+      const imgHtml = data.image_url
+        ? `<img class="history-card-img" src="${data.image_url}" alt="">`
+        : '';
+      return `
+        <div class="history-card">
+          ${imgHtml}
+          <div class="history-card-body">
+            <div class="history-card-time">🕐 ${data.updated || ''}</div>
+            <div class="history-card-notice">${data.notice || ''}</div>
+          </div>
+          <div class="history-card-actions">
+            <button class="card-action-btn card-action-republish"
+              onclick='loadIntoEditor(${JSON.stringify(data)})'>
+              ↑ 이 내용으로 재발행
+            </button>
+            <button class="card-action-btn card-action-copy"
+              onclick='copyNotice(${JSON.stringify(data.notice)})'>
+              📋 복사
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    panel.innerHTML = `
+      <div class="history-date-header">${dateStr} <span class="history-date-badge">${docs.length}건</span></div>
+      <div class="history-cards">${cards}</div>
+    `;
+
+  } catch(e) {
+    panel.innerHTML = `<div style="color:var(--red);padding:20px;font-size:13px;">오류: ${e.message}</div>`;
+  }
+}
+
+// ── 히스토리 → 편집창으로 불러오기 ─────────────────────
+function loadIntoEditor(data) {
+  document.getElementById('noticeText').value = data.notice || '';
+  document.getElementById('noticeCount').textContent = (data.notice||'').length;
+  document.getElementById('wNotice').textContent = data.notice || '';
+  document.getElementById('wNotice').style.color = data.notice ? '#dde' : '#445';
+
+  if (data.image_url) {
+    updateWidgetPreview(data.image_url, 1);
+  } else {
+    updateWidgetPreview();
+  }
+
+  switchPage('publish', document.querySelectorAll('.top-tab')[0]);
+  showStatus('📋 기록을 불러왔어요. 수정 후 재발행하세요.', 'success');
+}
+
+function copyNotice(text) {
+  navigator.clipboard.writeText(text).then(() => alert('공지 내용이 복사되었어요!'));
+}
+
+// ── 캘린더 렌더링 ────────────────────────────────────────
+function renderCalendar() {
+  const title = document.getElementById('calTitle');
+  const grid  = document.getElementById('calDays');
+
+  title.textContent = `${calYear}년 ${calMonth + 1}월`;
+  grid.innerHTML = '';
+
+  const firstDay = new Date(calYear, calMonth, 1).getDay();
+  const lastDate = new Date(calYear, calMonth + 1, 0).getDate();
+  const prevLast = new Date(calYear, calMonth, 0).getDate();
+
+  // 이전 달 빈칸
+  for (let i = firstDay - 1; i >= 0; i--) {
+    const d = document.createElement('div');
+    d.className = 'cal-day other-month';
+    d.textContent = prevLast - i;
+    grid.appendChild(d);
+  }
+
+  // 이번 달
+  for (let d = 1; d <= lastDate; d++) {
+    const el = document.createElement('div');
+    const dow = new Date(calYear, calMonth, d).getDay();
+    const key = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+
+    let cls = 'cal-day';
+    if (dow === 0) cls += ' sunday';
+    if (dow === 6) cls += ' saturday';
+    if (allPostDates[key]) cls += ' has-post';
+    if (calYear === today.getFullYear() && calMonth === today.getMonth() && d === today.getDate())
+      cls += ' today';
+    if (selectedDate && selectedDate.y === calYear && selectedDate.m === calMonth && selectedDate.d === d)
+      cls += ' selected';
+
+    el.className = cls;
+    el.textContent = d;
+    el.onclick = () => selectDate(calYear, calMonth, d, el);
+    grid.appendChild(el);
+  }
+
+  // 다음 달 빈칸
+  const total = firstDay + lastDate;
+  const remaining = total % 7 === 0 ? 0 : 7 - (total % 7);
+  for (let d = 1; d <= remaining; d++) {
+    const el = document.createElement('div');
+    el.className = 'cal-day other-month';
+    el.textContent = d;
+    grid.appendChild(el);
+  }
+}
+
+function selectDate(y, m, d, el) {
+  document.querySelectorAll('.cal-day.selected').forEach(e => e.classList.remove('selected'));
+  el.classList.add('selected');
+  selectedDate = { y, m, d };
+  loadDatePosts(y, m, d);
+}
+
+function changeMonth(dir) {
+  calMonth += dir;
+  if (calMonth > 11) { calMonth = 0;  calYear++; }
+  if (calMonth <  0) { calMonth = 11; calYear--; }
+  selectedDate = null;
+  renderCalendar();
+  document.getElementById('historyPanel').innerHTML = `
+    <div class="select-date-guide">
+      <div class="guide-icon">📅</div>
+      <p>날짜를 클릭하면<br>해당 날의 기록이 표시돼요</p>
+    </div>
+  `;
+}
+
+// ── 유틸 ─────────────────────────────────────────────────
+function setLoading(v) {
+  document.getElementById('publishBtn').disabled = v;
+  document.getElementById('btnText').style.display    = v ? 'none' : 'inline';
+  document.getElementById('btnSpinner').style.display = v ? 'flex'  : 'none';
+}
+function showStatus(msg, type) {
+  const el = document.getElementById('statusMsg');
+  el.textContent = msg;
+  el.className = `status-msg ${type}`;
+  setTimeout(() => el.className = 'status-msg', 4000);
+}
+</script>
+</body>
+</html>
